@@ -88,7 +88,7 @@ footer{border-top:1px solid var(--line);color:var(--muted);font-size:13px;paddin
 <form class="card" id="f" autocomplete="off">
   <div class="step"><i>1</i><h2>Tu factura de energía</h2></div>
   <div id="upBox">
-    <label class="drop" id="drop"><input type="file" id="billIn" accept="image/jpeg,image/png,image/webp,application/pdf" multiple><b>Subir foto o PDF de la factura</b><span class="hint">Se leen el consumo y el valor del kWh. Gratis, sin cuenta.</span></label>
+    <label class="drop" id="drop"><input type="file" id="billIn" accept="image/jpeg,image/png,image/webp,application/pdf" multiple><b>Subir foto o PDF de la factura</b><span class="hint">Si tu factura tiene 2 hojas, sube las dos fotos (juntas o una después de la otra). Gratis, sin cuenta.</span></label>
     <div id="billMsg" aria-live="polite"></div>
     <p class="or">o escríbelo a mano</p>
   </div>
@@ -257,20 +257,23 @@ async function ocrWorker(msg){
   return OCR;
 }
 async function shrink(img){try{const bm=await createImageBitmap(img);const k=Math.min(1,3000/Math.max(bm.width,bm.height));const c=document.createElement('canvas');c.width=Math.round(bm.width*k);c.height=Math.round(bm.height*k);c.getContext('2d').drawImage(bm,0,0,c.width,c.height);return c}catch(e){return img}}
+let ACC='',HOJAS=0;
 async function freeRead(files,msg){
   let txt='',imgs=[];
   for(const f of files){
     if(f.type==='application/pdf'){msg.textContent='Abriendo el PDF…';const doc=await openPdf(f);const t=await pdfText(doc);if(t.replace(/\s/g,'').length>200)txt+=t+'\n';else imgs=imgs.concat(await pdfToImages(doc))}
     else imgs.push(f)}
   if(imgs.length){const w=await ocrWorker(msg);for(const im of imgs.slice(0,4)){const r=await w.recognize(await shrink(im));txt+=r.data.text+'\n'}}
-  const r=parseBill(txt);
+  ACC+=txt+'\n';HOJAS+=imgs.length||files.length;
+  const r=parseBill(ACC);
   if(r.consumo>0)$('consumo').value=String(Math.round(r.consumo));
   if(r.tarifa>0)$('tarifa').value=String(Math.round(r.tarifa*100)/100);
   render();
   const got=[r.consumo>0?`consumo ${Math.round(r.consumo).toLocaleString('es-CO')} kWh/mes (${r.como})`:'',r.tarifa>0?`valor del kWh $ ${r.tarifa.toLocaleString('es-CO')}`:''].filter(Boolean);
   const miss=[r.consumo>0?'':'el consumo en kWh',r.tarifa>0?'':'el valor del kWh'].filter(Boolean);
-  msg.innerHTML=(got.length?`<span class="ok">Leído: ${esc(got.join(' y '))}.</span> `:'')+(miss.length?`No se encontró ${miss.join(' ni ')}: escríbelo a mano${imgs.length?' o prueba con una foto más cerca y bien iluminada':''}. `:'')+'Revisa que coincida con tu factura.';
+  msg.innerHTML=(got.length?`<span class="ok">Leído: ${esc(got.join(' y '))}.</span> `:'')+(miss.length?`No se encontró ${miss.join(' ni ')}: escríbelo a mano${imgs.length?' o prueba con una foto más cerca y bien iluminada':''}. `:'')+'Revisa que coincida con tu factura.'+` <span class="hint">(${HOJAS} ${HOJAS===1?'hoja leída':'hojas leídas'}${miss.length?'; si tu factura tiene otra hoja, súbela también':''}.)</span> <button type="button" id="resetBill">Empezar con otra factura</button>`;
 }
+document.addEventListener('click',e=>{if(e.target.id!=='resetBill')return;ACC='';HOJAS=0;['consumo','tarifa',...MES.map((_,j)=>'m'+j)].forEach(i=>$(i).value='');$('billMsg').textContent='';render()});
 async function claudeRead(files,msg){
   let imgs=[];
   for(const f of files){if(f.type==='application/pdf')imgs=imgs.concat(await pdfToImages(await openPdf(f)));else imgs.push(f)}
