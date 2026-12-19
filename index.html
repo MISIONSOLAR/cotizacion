@@ -231,7 +231,7 @@ async function pdfText(doc){let txt='';
 function meterLine(lines){for(const l of lines){const v=(l.match(/\b\d{1,6}\b/g)||[]).map(Number);for(let i=0;i+2<v.length;i++){const a=v[i],b=v[i+1];if(a<=b||a-b<10||a-b>20000)continue;for(let j=i+2;j<Math.min(v.length,i+4);j++){if(v[j]===a-b)return v[j];if(j+1<v.length&&v[j]>0&&v[j]<=1000&&v[j+1]===(a-b)*v[j])return v[j+1]}}}return 0}
 function parseBill(txt){
   const lines=String(txt).replace(/\r/g,'').split('\n');
-  const toN=s=>{s=String(s).trim().replace(/[^\d.,]/g,'');if(/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s))s=s.replace(/\./g,'').replace(',','.');else if(/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s))s=s.replace(/,/g,'');else s=s.replace(',','.');const x=parseFloat(s);return isFinite(x)?x:0};
+  const toN=s=>{s=String(s).trim().replace(/[^\d.,]/g,'').replace(/[.,]$/,'');s=s.replace(/[.,](?=\d{3}([.,]|$))/g,'').replace(',','.');const x=parseFloat(s);return isFinite(x)?x:0};
   const out={hist:[],consumo:0,tarifa:0,como:''};
   for(const l of lines){const t=l.trim().split(/\s+/);if(t.length<4||t.length>13||!t.every(x=>/^\d{2,5}$/.test(x)))continue;const v=t.map(Number);const mx=Math.max(...v),mn=Math.min(...v);if(mn>=10&&mx<=20000&&mx/mn<5){out.hist=v;break}}
   const all=lines.join('\n');let m;
@@ -240,7 +240,7 @@ function parseBill(txt){
   else if((m=meterLine(lines))){out.consumo=m;out.como='lectura del medidor'}
   else{for(const re of [/consumo[^0-9\n]{0,30}k\s*w\s*h[^0-9\n]{0,10}([\d.,]+)/i,/consumo[^0-9\n]{0,30}?([\d.,]+)\s*k\s*w\s*h/i,/([\d.,]+)\s*k\s*w\s*h/i]){if((m=all.match(re))){const x=toN(m[1]);if(x>=10&&x<=20000){out.consumo=x;out.como='consumo del mes';break}}}}
   const comp={};for(const mm of all.matchAll(/(?:^|\s)(G|T|D|C|PR|R|Cv)\s*[:;]\s*([\d.,]+)/g)){const k=mm[1]==='Cv'?'C':mm[1];if(!(k in comp))comp[k]=toN(mm[2])}
-  for(const re of [/\bCU\b\s*[:=]?\s*\$?\s*([\d.,]+)/,/(?:costo|valor|precio)\s+unitario[^0-9\n]{0,30}([\d.,]+)/i,/\$\s*\/\s*k\s*w\s*h[^0-9\n]{0,20}([\d.,]+)/i,/tarifa[^0-9\n]{0,25}([\d.,]+)/i]){const g=new RegExp(re.source,re.flags.includes('g')?re.flags:re.flags+'g');for(const mm of all.matchAll(g)){const x=toN(mm[1]);if(x>=200&&x<=2500){out.tarifa=x;break}}if(out.tarifa)break}
+  for(const re of [/\bCU\b\s*[:=;.]?\s*\$?\s*([\d.,]+)/i,/(?:costo|valor|precio)\s+unitario[^0-9\n]{0,30}([\d.,]+)/i,/\$\s*\/\s*k\s*w\s*h[^0-9\n]{0,20}([\d.,]+)/i,/tarifa[^0-9\n]{0,25}([\d.,]+)/i]){const g=new RegExp(re.source,re.flags.includes('g')?re.flags:re.flags+'g');for(const mm of all.matchAll(g)){const x=toN(mm[1]);if(x>=200&&x<=2500){out.tarifa=x;break}}if(out.tarifa)break}
   if(!out.tarifa){const x=['G','T','D','C','PR','R'].reduce((a,k)=>a+(comp[k]||NaN),0);if(x>=200&&x<=2500)out.tarifa=Math.round(x*100)/100}
   return out;
 }
@@ -254,9 +254,11 @@ async function ocrWorker(msg){
   const bin=atob(self.SPA_TRAINEDDATA),data=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)data[i]=bin.charCodeAt(i);
   OCR=await window.Tesseract.createWorker([{code:'spa',data}],1,{workerPath:own('tess/worker.min.js'),corePath:own('tess/core'),cacheMethod:'none',workerBlobURL:false,
     logger:m=>{if(m.status==='recognizing text')msg.textContent=`Leyendo la factura… ${Math.round(m.progress*100)} %`;else if(/load/.test(m.status))msg.textContent='Preparando el lector (solo la primera vez, unos segundos)…'}});
+  await OCR.setParameters({tessedit_pageseg_mode:'4'}); /* modo columna: lee mejor las tablas de la factura (CU, lectura del medidor) */
   return OCR;
 }
-async function shrink(img){try{const bm=await createImageBitmap(img);const k=Math.min(1,3000/Math.max(bm.width,bm.height));const c=document.createElement('canvas');c.width=Math.round(bm.width*k);c.height=Math.round(bm.height*k);c.getContext('2d').drawImage(bm,0,0,c.width,c.height);return c}catch(e){return img}}
+/* Foto → gris y a unos 2400 px: así el lector distingue mejor los números dentro de los recuadros de color */
+async function shrink(img){try{const bm=await createImageBitmap(img);const k=Math.min(2,2400/Math.max(bm.width,bm.height));const c=document.createElement('canvas');c.width=Math.round(bm.width*k);c.height=Math.round(bm.height*k);const x=c.getContext('2d');x.filter='grayscale(1)';x.imageSmoothingQuality='high';x.drawImage(bm,0,0,c.width,c.height);return c}catch(e){return img}}
 let ACC='',HOJAS=0;
 async function freeRead(files,msg){
   let txt='',imgs=[];
