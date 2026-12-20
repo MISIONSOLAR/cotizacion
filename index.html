@@ -104,6 +104,8 @@ footer{border-top:1px solid var(--line);color:var(--muted);font-size:13px;paddin
 
   <div class="step"><i>2</i><h2>¿Cuánto quieres reducir tu factura?</h2></div>
   <div class="chips" id="cobChips"></div>
+  <p class="hint" style="margin-top:12px">¿Qué parte de tus cargas va al sistema solar? Si algunos equipos (por ejemplo aires o neveras grandes) quedan conectados directo a la red, elige menos del 100 %.</p>
+  <div class="chips" id="cargaChips"></div>
 
   <div class="step"><i>3</i><h2>¿Cuándo usas más la energía?</h2></div>
   <div class="chips" id="diaChips"></div>
@@ -139,13 +141,14 @@ const f1=v=>(Math.round(v*10)/10).toLocaleString('es-CO');
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const MES=['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
 const INV_SIZES=[3,4,5,6,8,10,12];
+const CARGA=[[100,'Toda la carga'],[80,'80 %'],[60,'60 %'],[40,'40 %']];
 const COB=[[100,'Todo (100 %)'],[75,'75 %'],[50,'La mitad'],[30,'30 %']];
 const DIA=[[70,'Casi todo de día'],[60,'Más de día'],[50,'Igual día y noche'],[40,'Más de noche'],[30,'Casi todo de noche']];
 const TIPO=[['Híbrido','Con batería y red'],['Conectado a red','Sin batería'],['Aislado','Sin red (finca)']];
 const TIPOH={'Híbrido':'Usa el sol de día, guarda energía en batería para la noche y sigue conectado a la red. También te respalda cuando se va la luz.','Conectado a red':'El más económico: sin batería. Lo que sobra de día se entrega a la red. No te respalda cuando se va la luz.','Aislado':'Para lugares sin red eléctrica: se calcula para cubrir el 100 % con batería.'};
 
 const chips=(id,name,opts,def)=>{$(id).innerHTML=opts.map(([v,t],i)=>`<label><input type="radio" name="${name}" id="${name}${i}" value="${v}" ${String(v)===String(def)?'checked':''}><span>${t}</span></label>`).join('')};
-chips('cobChips','cob',COB,100);chips('diaChips','dia',DIA,50);chips('tipoChips','tipo',TIPO,'Híbrido');
+chips('cobChips','cob',COB,100);chips('cargaChips','carga',CARGA,100);chips('diaChips','dia',DIA,50);chips('tipoChips','tipo',TIPO,'Híbrido');
 $('months').innerHTML=MES.map((m,j)=>`<label>${m}<input id="m${j}" inputmode="decimal"></label>`).join('');
 const rv=name=>(document.querySelector(`input[name=${name}]:checked`)||{}).value;
 
@@ -153,29 +156,30 @@ function fcast(){
   const ms=MES.map((_,j)=>num($('m'+j).value)).filter(x=>x>0);
   let prom=ms.length?ms.reduce((a,b)=>a+b,0)/ms.length:num($('consumo').value);
   const tipo=rv('tipo')||'Híbrido',grid=tipo==='Conectado a red',aisl=tipo==='Aislado';
-  const red=aisl?1:num(rv('cob')||100)/100,dp=num(rv('dia')||50)/100;
+  const red=aisl?1:num(rv('cob')||100)/100,dp=num(rv('dia')||50)/100,cp=Math.min(100,Math.max(1,num(rv('carga')||100)))/100;
   const dia=prom/30,hsp=num($('hsp').value)||5,pr=num($('pr').value)||0.8,pw=num($('panelW').value)||630,tar=num($('tarifa').value);
   const copWp=num($('copWp').value)||4800,copKwh=num($('copKwh').value)||550000,expo=Math.min(100,Math.max(0,num($('expo').value)||85))/100;
-  const eT=dia*red,eDay=grid?Math.min(eT,dia*dp):eT*dp,eNight=Math.max(0,eT-eDay);
+  const dS=dia*cp,eT=dS*red,eDay=grid?Math.min(eT,dS*dp):eT*dp,eNight=Math.max(0,eT-eDay);
   const ePV=grid?eT:eDay+eNight/0.9;
   const kwpReq=ePV/(hsp*pr),np=kwpReq>0?Math.max(1,Math.ceil(kwpReq*1000/pw)):0,kwp=np*pw/1000,prod=kwp*hsp*pr*30;
-  const pico=dia/4,horas=4,pCrit=pico*0.3,eBack=grid||aisl||!prom?0:pCrit*horas*0.6;
+  const pico=dS/4,horas=4,pCrit=pico*0.3,eBack=grid||aisl||!prom?0:pCrit*horas*0.6;
   const batUtil=grid?0:Math.max(eNight,eBack),batNom=batUtil>0?Math.ceil(batUtil/0.9/5.12)*5.12:0;
   const pCargas=grid?0:pico*Math.max(red,0.3)*1.25,pPV=kwp/(grid?1.2:1.3);
   const req=Math.max(pCargas,pPV,grid?1:3);const inv=INV_SIZES.find(s=>s>=req-1e-9)||Math.ceil(req/5)*5;
   const ahorro=(grid?eDay+(eT-eDay)*expo:eT)*30*tar;
   const inversion=kwp*1000*copWp+batNom*copKwh;
   const why=[];
-  if(prom){why.push(`Meta: ${Math.round(red*100)} % de ${f1(dia)} kWh/día = ${f1(eT)} kWh/día`);
+  if(prom){if(cp<1)why.push(`Carga conectada al sistema: ${Math.round(cp*100)} % de ${f1(dia)} kWh/día = ${f1(dS)} kWh/día (el resto queda directo a la red)`);
+    why.push(`Meta: ${Math.round(red*100)} % de ${f1(dS)} kWh/día = ${f1(eT)} kWh/día`);
     why.push(`De día (${Math.round(dp*100)} %) se usa directo del sol: ${f1(eDay)} kWh/día`);
     if(grid){if(eT>eDay)why.push(`Sin batería: ${f1(eT-eDay)} kWh/día se entregan a la red como excedente (valorado al ${Math.round(expo*100)} %)`)}
     else{if(eNight)why.push(`De noche (${Math.round((1-dp)*100)} %) sale de la batería: ${f1(eNight)} kWh/día`);
       if(eBack)why.push(`Respaldo en cortes de luz: ${(Math.round(pCrit*100)/100).toLocaleString('es-CO')} kW de cargas esenciales (≈ 30 % del pico) × ${horas} h × 0,6 de uso real = ${f1(eBack)} kWh`);
       if(batNom)why.push(`Batería: ${eBack?'el mayor de los dos ('+f1(batUtil)+' kWh)':f1(batUtil)+' kWh'} ÷ 0,9 de descarga, en módulos de 5,12 kWh → ${f1(batNom)} kWh`)}
     why.push(`Paneles: ${f1(ePV)} kWh/día ÷ (${f1(hsp)} h sol × ${f1(pr)}) = ${f1(kwpReq)} kWp → ${np} × ${pw} W`);
-    if(!grid)why.push(`Inversor por cargas: pico estimado ${f1(pico)} kW (consumo diario ÷ 4 h) × ${Math.round(Math.max(red,0.3)*100)} % × 1,25 = ${f1(pCargas)} kW`);
+    if(!grid)why.push(`Inversor por cargas: pico estimado ${f1(pico)} kW (consumo diario${cp<1?' conectado':''} ÷ 4 h) × ${Math.round(Math.max(red,0.3)*100)} % × 1,25 = ${f1(pCargas)} kW`);
     why.push(`Inversor por paneles: ${f1(kwp)} kWp ÷ ${grid?'1,2':'1,3'} = ${f1(pPV)} kW → comercial ${inv} kW`)}
-  return{ms,prom,dia,red,eT,np,pw,kwp,prod,batUtil,batNom,inv,ahorro,inversion,ret:ahorro>0?inversion/(ahorro*12):0,tar,grid,aisl,tipo,why};
+  return{ms,prom,dia,cp,dS,red,eT,np,pw,kwp,prod,batUtil,batNom,inv,ahorro,inversion,ret:ahorro>0?inversion/(ahorro*12):0,tar,grid,aisl,tipo,why};
 }
 
 let last=null;
@@ -201,7 +205,7 @@ function render(){
   <div class="btns"><button type="button" class="pri" id="copy">Copiar resumen</button></div><div id="copyMsg" class="note" aria-live="polite"></div>
   <p class="note">Estimación preliminar (±25 % solo con la factura). La inversión incluye paneles, instalación y batería; la visita técnica confirma área, sombras y cargas para la cotización final.</p>`;
 }
-function resumen(R){return [`Cotización rápida Misión Solar`,`Consumo promedio: ${f1(R.prom)} kWh/mes`,`Meta de reducción: ${Math.round(R.red*100)} % · Sistema: ${R.tipo}`,`Paneles: ${R.np} × ${R.pw} W (${f1(R.kwp)} kWp)`,`Inversor: ${R.inv} kW`,`Batería: ${R.batNom?f1(R.batNom)+' kWh':'no lleva'}`,R.tar?`Ahorro estimado: ${cop(R.ahorro)} al mes`:'',`Inversión aproximada: ${cop(R.inversion)}`,R.ret?`Retorno: ${f1(R.ret)} años`:'','Estimación preliminar; se confirma con visita técnica.'].filter(Boolean).join('\n')}
+function resumen(R){return [`Cotización rápida Misión Solar`,`Consumo promedio: ${f1(R.prom)} kWh/mes`,R.cp<1?`Carga conectada al sistema: ${Math.round(R.cp*100)} %`:'',`Meta de reducción: ${Math.round(R.red*100)} % · Sistema: ${R.tipo}`,`Paneles: ${R.np} × ${R.pw} W (${f1(R.kwp)} kWp)`,`Inversor: ${R.inv} kW`,`Batería: ${R.batNom?f1(R.batNom)+' kWh':'no lleva'}`,R.tar?`Ahorro estimado: ${cop(R.ahorro)} al mes`:'',`Inversión aproximada: ${cop(R.inversion)}`,R.ret?`Retorno: ${f1(R.ret)} años`:'','Estimación preliminar; se confirma con visita técnica.'].filter(Boolean).join('\n')}
 
 $('f').addEventListener('input',render);$('f').addEventListener('change',render);
 $('f').addEventListener('submit',e=>e.preventDefault());
