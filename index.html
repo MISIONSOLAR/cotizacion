@@ -159,8 +159,8 @@ function fcast(){
   const eT=dia*red,eDay=grid?Math.min(eT,dia*dp):eT*dp,eNight=Math.max(0,eT-eDay);
   const ePV=grid?eT:eDay+eNight/0.9;
   const kwpReq=ePV/(hsp*pr),np=kwpReq>0?Math.max(1,Math.ceil(kwpReq*1000/pw)):0,kwp=np*pw/1000,prod=kwp*hsp*pr*30;
-  const batUtil=grid?0:eNight,batNom=batUtil>0?Math.ceil(batUtil/0.9/5.12)*5.12:0;
-  const pico=dia/4;
+  const pico=dia/4,horas=4,pCrit=pico*0.3,eBack=grid||aisl||!prom?0:pCrit*horas*0.6;
+  const batUtil=grid?0:Math.max(eNight,eBack),batNom=batUtil>0?Math.ceil(batUtil/0.9/5.12)*5.12:0;
   const pCargas=grid?0:pico*Math.max(red,0.3)*1.25,pPV=kwp/(grid?1.2:1.3);
   const req=Math.max(pCargas,pPV,grid?1:3);const inv=INV_SIZES.find(s=>s>=req-1e-9)||Math.ceil(req/5)*5;
   const ahorro=(grid?eDay+(eT-eDay)*expo:eT)*30*tar;
@@ -169,7 +169,9 @@ function fcast(){
   if(prom){why.push(`Meta: ${Math.round(red*100)} % de ${f1(dia)} kWh/día = ${f1(eT)} kWh/día`);
     why.push(`De día (${Math.round(dp*100)} %) se usa directo del sol: ${f1(eDay)} kWh/día`);
     if(grid){if(eT>eDay)why.push(`Sin batería: ${f1(eT-eDay)} kWh/día se entregan a la red como excedente (valorado al ${Math.round(expo*100)} %)`)}
-    else if(eNight)why.push(`De noche sale de la batería: ${f1(eNight)} kWh/día → batería de ${f1(batNom)} kWh (90 % de descarga)`);
+    else{if(eNight)why.push(`De noche (${Math.round((1-dp)*100)} %) sale de la batería: ${f1(eNight)} kWh/día`);
+      if(eBack)why.push(`Respaldo en cortes de luz: ${(Math.round(pCrit*100)/100).toLocaleString('es-CO')} kW de cargas esenciales (≈ 30 % del pico) × ${horas} h × 0,6 de uso real = ${f1(eBack)} kWh`);
+      if(batNom)why.push(`Batería: ${eBack?'el mayor de los dos ('+f1(batUtil)+' kWh)':f1(batUtil)+' kWh'} ÷ 0,9 de descarga, en módulos de 5,12 kWh → ${f1(batNom)} kWh`)}
     why.push(`Paneles: ${f1(ePV)} kWh/día ÷ (${f1(hsp)} h sol × ${f1(pr)}) = ${f1(kwpReq)} kWp → ${np} × ${pw} W`);
     if(!grid)why.push(`Inversor por cargas: pico estimado ${f1(pico)} kW (consumo diario ÷ 4 h) × ${Math.round(Math.max(red,0.3)*100)} % × 1,25 = ${f1(pCargas)} kW`);
     why.push(`Inversor por paneles: ${f1(kwp)} kWp ÷ ${grid?'1,2':'1,3'} = ${f1(pPV)} kW → comercial ${inv} kW`)}
@@ -189,7 +191,7 @@ function render(){
   <p class="hint">Consumo promedio ${f1(R.prom)} kWh al mes (${f1(R.dia)} kWh al día) · meta ${Math.round(R.red*100)} % · sistema ${esc(R.tipo.toLowerCase())}</p>
   <div class="kit"><div><small>Paneles</small><b>${R.np} × ${R.pw} W</b><small>${f1(R.kwp)} kWp</small></div>
   <div><small>Inversor</small><b>${R.inv} kW</b><small>maneja tus equipos</small></div>
-  <div><small>Batería</small><b>${R.batNom?f1(R.batNom)+' kWh':'No lleva'}</b><small>${R.batNom?f1(R.batUtil)+' kWh útiles de noche':R.grid?'conectado a la red':'todo se usa de día'}</small></div></div>
+  <div><small>Batería</small><b>${R.batNom?f1(R.batNom)+' kWh':'No lleva'}</b><small>${R.batNom?f1(R.batUtil)+' kWh útiles (noche y cortes)':R.grid?'conectado a la red':'todo se usa de día'}</small></div></div>
   <div class="money"><div class="s"><small>Ahorro al mes</small><b>${R.tar?cop(R.ahorro):'—'}</b></div><div><small>Inversión aproximada</small><b>${cop(R.inversion)}</b></div><div><small>Recuperas en</small><b>${R.ret?f1(R.ret)+' años':'—'}</b></div></div>
   ${R.tar?'':'<p class="note" style="color:var(--warn)">Escribe el valor del kWh para calcular el ahorro y el retorno.</p>'}
   <div class="chart">${bars}<div class="pl" style="bottom:${R.prod/mx*100}%"><em>Producción ≈ ${f1(R.prod)} kWh/mes</em></div></div>
