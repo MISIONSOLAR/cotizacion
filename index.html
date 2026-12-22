@@ -239,14 +239,18 @@ function parseBill(txt){
   const lines=String(txt).replace(/\r/g,'').split('\n');
   const toN=s=>{s=String(s).trim().replace(/[^\d.,]/g,'').replace(/[.,]$/,'');s=s.replace(/[.,](?=\d{3}([.,]|$))/g,'').replace(',','.');const x=parseFloat(s);return isFinite(x)?x:0};
   const out={hist:[],consumo:0,tarifa:0,como:''};
-  for(const l of lines){const t=l.trim().split(/\s+/);if(t.length<4||t.length>13||!t.every(x=>/^\d{2,5}$/.test(x)))continue;const v=t.map(Number);const mx=Math.max(...v),mn=Math.min(...v);if(mn>=10&&mx<=20000&&mx/mn<5){out.hist=v;break}}
+  const okH=v=>{const mx=Math.max(...v),mn=Math.min(...v);return mn>=10&&mx<=20000&&mx/mn<5};
+  for(const l of lines){const m=l.match(/(?:^|\s)((?:\d{2,5}\s+){4,12}\d{2,5})(?=\s|$)/);if(!m)continue;const v=m[1].trim().split(/\s+/).map(Number);if(okH(v)&&v.length>out.hist.length)out.hist=v} /* el historial más largo: 5 a 13 meses seguidos */
   const all=lines.join('\n');let m;
   if(out.hist.length){out.consumo=out.hist.reduce((a,b)=>a+b,0)/out.hist.length;out.como=`promedio de ${out.hist.length} meses del historial`}
   else if((m=all.match(/promedio\s+(?:de\s+)?consumo\s+diario[^0-9\n]{0,20}([\d.,]+)/i))&&toN(m[1])>0){out.consumo=toN(m[1])*30;out.como='promedio diario × 30'}
+  else if((m=all.match(/(\d{3,6})\s*[-–—=»]+\s*(\d{3,6})\s*[x×]\s*(\d{1,4})\b/))&&+m[1]>+m[2]&&(+m[1]-+m[2])*+m[3]<=20000){out.consumo=(+m[1]-+m[2])*+m[3];out.como='lectura del medidor'}
   else if((m=meterLine(lines))){out.consumo=m;out.como='lectura del medidor'}
   else{for(const re of [/consumo[^0-9\n]{0,30}k\s*w\s*h[^0-9\n]{0,10}([\d.,]+)/i,/consumo[^0-9\n]{0,30}?([\d.,]+)\s*k\s*w\s*h/i,/([\d.,]+)\s*k\s*w\s*h/i]){if((m=all.match(re))){const x=toN(m[1]);if(x>=10&&x<=20000){out.consumo=x;out.como='consumo del mes';break}}}}
   const comp={};for(const mm of all.matchAll(/(?:^|\s)(G|T|D|C|PR|R|Cv)\s*[:;]\s*([\d.,]+)/g)){const k=mm[1]==='Cv'?'C':mm[1];if(!(k in comp))comp[k]=toN(mm[2])}
-  for(const re of [/\bCU\b\s*[:=;.]?\s*\$?\s*([\d.,]+)/i,/(?:costo|valor|precio)\s+unitario[^0-9\n]{0,30}([\d.,]+)/i,/\$\s*\/\s*k\s*w\s*h[^0-9\n]{0,20}([\d.,]+)/i,/tarifa[^0-9\n]{0,25}([\d.,]+)/i]){const g=new RegExp(re.source,re.flags.includes('g')?re.flags:re.flags+'g');for(const mm of all.matchAll(g)){const x=toN(mm[1]);if(x>=200&&x<=2500){out.tarifa=x;break}}if(out.tarifa)break}
+  const W={generaci:'G',transmisi:'T',trasmisi:'T',restricci:'R','pérdida':'PR',perdida:'PR',distribuci:'D',comercializaci:'C'};
+  for(const mm of all.matchAll(/(generaci|transmisi|trasmisi|restricci|pérdida|perdida|distribuci|comercializaci)[a-zóns]*\s*[:;]?[^0-9\n]{0,6}([\d.,]+)/gi)){const k=W[mm[1].toLowerCase()];if(k&&!(k in comp))comp[k]=toN(mm[2])}
+  for(const re of [/\bCU\s*\+\s*COT\b\s*[:=;.]?\s*\$?\s*([\d.,]+)/i,/\bCU\b\s*[:=;.]?\s*\$?\s*([\d.,]+)/i,/(?:costo|valor|precio)\s+unitario[^0-9\n]{0,30}([\d.,]+)/i,/\$\s*\/\s*k\s*w\s*h[^0-9\n]{0,20}([\d.,]+)/i,/tarifa[^0-9\n]{0,25}([\d.,]+)/i]){const g=new RegExp(re.source,re.flags.includes('g')?re.flags:re.flags+'g');for(const mm of all.matchAll(g)){const x=toN(mm[1]);if(x>=200&&x<=2500){out.tarifa=x;break}}if(out.tarifa)break}
   if(!out.tarifa){const x=['G','T','D','C','PR','R'].reduce((a,k)=>a+(comp[k]||NaN),0);if(x>=200&&x<=2500)out.tarifa=Math.round(x*100)/100}
   return out;
 }
@@ -271,7 +275,7 @@ async function freeRead(files,msg){
   for(const f of files){
     if(f.type==='application/pdf'){msg.textContent='Abriendo el PDF…';const doc=await openPdf(f);const t=await pdfText(doc);if(t.replace(/\s/g,'').length>200)txt+=t+'\n';else imgs=imgs.concat(await pdfToImages(doc))}
     else imgs.push(f)}
-  if(imgs.length){const w=await ocrWorker(msg);for(const im of imgs.slice(0,4)){const r=await w.recognize(await shrink(im));txt+=r.data.text+'\n'}}
+  if(imgs.length){const w=await ocrWorker(msg);for(const im of imgs.slice(0,4)){const c=await shrink(im);for(const psm of ['4','6']){await w.setParameters({tessedit_pageseg_mode:psm});const r=await w.recognize(c);txt+=r.data.text+'\n'}}} /* dos lecturas por hoja (modo columna y modo página): lo que una no ve, lo ve la otra */
   ACC+=txt+'\n';HOJAS+=imgs.length||files.length;
   const r=parseBill(ACC);
   if(r.consumo>0)$('consumo').value=String(Math.round(r.consumo));
